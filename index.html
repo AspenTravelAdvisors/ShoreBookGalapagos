@@ -3181,6 +3181,16 @@ setInterval(() => { renderTide(); renderHead(); }, 20000);
 
 if("serviceWorker" in navigator && window.isSecureContext){
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+  /* the page is served from the cache first, so a new version arrives in the
+     background; when it takes over, load it — unless the guest is mid-sentence */
+  const hadSW = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if(!hadSW || reloaded) return;
+    const busy = document.activeElement && document.activeElement.matches("input,textarea,select");
+    if(busy){ toast("A new version of the book is ready. Close and reopen it to use it."); return; }
+    reloaded = true; location.reload();
+  });
 }
 </script>
 </body>

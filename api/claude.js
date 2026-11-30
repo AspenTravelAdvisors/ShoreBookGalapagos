@@ -171,6 +171,8 @@ export default async function handler(req, res) {
 
   const b = req.body || {};
   const task = TASKS[b.task];
+  /* photo ID moved to Google Lens on the phone; an old cached copy of the page may still ask */
+  if (b.task === "identify") return fail(res, 410, "This copy of the book is out of date. Close it and open it again to get Google Lens.");
   if (!task) return fail(res, 400, "Unknown task.");
   if (b.image != null && (typeof b.image !== "string" || b.image.length > MAX_IMAGE_B64)) {
     return fail(res, 413, "Photo too large.");
