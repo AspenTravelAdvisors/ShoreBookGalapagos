@@ -3,11 +3,11 @@
    The book itself needs no server: the guide, the field key, the log and the
    journal all live on the phone and work with no signal. This function is
    what the phone calls when it does have signal and wants a second opinion:
-   who is in this photograph, what was that behaviour, what did tonight's
-   briefing change, write up today.
+   what was that behaviour, what did tonight's briefing change, write up
+   today. Naming what is in a photo is Google Lens's job, on the phone.
 
    It exists for one reason — to keep the API key off the phone. It only runs
-   the four jobs below, with prompts written here, so it cannot be borrowed as
+   the three jobs below, with prompts written here, so it cannot be borrowed as
    a general-purpose Claude endpoint by whoever finds the URL.
 
    Environment (Vercel → Settings → Environment Variables):
@@ -38,61 +38,6 @@ What you never do:
 The species catalogue below is the book's own list, with ids: first the species of this route, then the rest of the islands, which this voyage does not expect to show. Prefer those ids, and treat an off-route species as an unusual answer that the photograph must earn. If the animal or plant is genuinely not in the catalogue, use the id "other" and give its common name, so the guest can log it.`;
 
 const TASKS = {
-  identify: {
-    effort: "medium",   /* about half the cost of "high"; the prompt already asks for "cannot tell" over a guess */
-    max_tokens: 6000,
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["verdict", "subject", "seen", "candidates", "behaviour", "tip"],
-      properties: {
-        verdict: { type: "string", enum: ["confident", "possible", "cannot_tell", "no_wildlife"] },
-        subject: { type: "string", description: "One line: what the photo shows, in plain words." },
-        seen: { type: "array", items: { type: "string" }, description: "Field marks actually visible in this photo." },
-        candidates: {
-          type: "array",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["id", "name", "group", "confidence", "why", "against"],
-            properties: {
-              id: { type: "string" },
-              name: { type: "string" },
-              group: { type: "string", enum: ["bird", "reptile", "mammal", "fish", "sea", "bug", "plant", "other"], description: "bird, reptile, mammal, fish (incl. sharks and rays), sea (shore and reef invertebrates), bug (insects, spiders, centipedes), plant." },
-              confidence: { type: "string", enum: ["high", "medium", "low"] },
-              why: { type: "string", description: "Which visible marks point here." },
-              against: { type: "string", description: "What argues against it, or what is not visible. Empty if nothing." }
-            }
-          }
-        },
-        behaviour: {
-          type: "object",
-          additionalProperties: false,
-          required: ["seen", "meaning"],
-          properties: {
-            seen: { type: "string", description: "What the animal is visibly doing. Empty if nothing notable." },
-            meaning: { type: "string", description: "What that behaviour usually means, framed as interpretation. Empty if nothing notable." }
-          }
-        },
-        tip: { type: "string", description: "What photo or feature would settle it, if not confident. Empty if confident." }
-      }
-    },
-    build(b) {
-      const c = b.ctx || {};
-      return [
-        image(b.image),
-        { type: "text", text:
-`Identify the main subject of this photograph.
-
-Where and when: ${clip(c.site, 200)}${c.island ? ", " + clip(c.island, 80) : ""} — ${clip(c.when, 80)}${c.act ? " — during " + clip(c.act, 120) : ""}.
-Species this book records at that visitor site: ${clip((c.likely || []).join(", "), 2000) || "not known"}.
-${c.hint ? "The guest adds: " + clip(c.hint, 400) : ""}
-
-Use the site list to rank plausible candidates, but let the photograph decide: a species not expected here can still be the answer if the marks say so. Give at most three candidates, best first. "confident" only when one candidate is high and the others are not close.` }
-      ];
-    }
-  },
-
   ask: {
     effort: "medium",
     max_tokens: 4000,
@@ -230,7 +175,6 @@ export default async function handler(req, res) {
   if (b.image != null && (typeof b.image !== "string" || b.image.length > MAX_IMAGE_B64)) {
     return fail(res, 413, "Photo too large.");
   }
-  if (b.task === "identify" && !b.image) return fail(res, 400, "No photo.");
   if (b.task === "ask" && !b.question) return fail(res, 400, "No question.");
   if (b.task === "briefing" && !b.text) return fail(res, 400, "No briefing text.");
 

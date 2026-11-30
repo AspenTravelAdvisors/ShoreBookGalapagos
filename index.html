@@ -1769,9 +1769,6 @@ function renderNet(){
   const on = navigator.onLine !== false, code = !!store.get(K+"code");
   const n = $("#net"); n.classList.toggle("on", on);
   n.querySelector("span").textContent = on ? (code ? "Signal · AI on" : "Signal") : "No signal";
-  const q = PH.filter(p => p.status === "queued").length;
-  const t = document.querySelector('.tab[data-tab="cam"]');
-  if(t) t.innerHTML = "Camera" + (q ? '<span class="badge">' + q + '</span>' : "");
 }
 
 /* ============================================================
@@ -2093,7 +2090,7 @@ function repaintAsk(key){
   else if(key.startsWith("ph:")) render();
 }
 function errText(e){
-  if(e && e.kind === "nocode") return "Photo ID and questions need the trip code — Know → Settings.";
+  if(e && e.kind === "nocode") return "Questions need the trip code — Know → Settings.";
   if(e && e.kind === "net") return "No signal. Try again when the ship's Wi-Fi is back.";
   return (e && e.msg) || "That did not work. Try again.";
 }
@@ -2300,8 +2297,8 @@ async function fetchRefs(force){
 
 /* ============================================================
    PHOTOS — shoot now or import later; each one is filed under the
-   landing it was taken on by its own timestamp, then waits for
-   signal to be identified. Kept on this phone only.
+   landing it was taken on by its own timestamp, and sent to Google
+   Lens when the guest asks. Kept on this phone only.
    ============================================================ */
 let PH = [];
 const idb = {
@@ -2433,50 +2430,63 @@ async function addFiles(files){
     finally{ if(loaded) URL.revokeObjectURL(loaded.url); }
     const m = matchTime(t);
     const p = {id:uid(), t, tsrc, day:m.day, site:m.site, act:m.act, blob:big.blob, w:big.w, h:big.h,
-               thumb:th.url, status:"queued", added:Date.now(), species:null, result:null, err:""};
+               thumb:th.url, status:"mine", added:Date.now(), species:null};
     PH.unshift(p); await savePhoto(p); n++;
     if(n === 1) camSel = p.id;
   }
   if(n) toast(n === 1 ? "Filed under " + (SITES[PH[0].site] ? SITES[PH[0].site].n : PH[0].act) + "." : n + " photos filed by the time they were taken.");
-  render(); pump();
+  render();
 }
+/* Identification is Google Lens's job. The book hands it the photo — a
+   form upload into a new tab where the phone allows it, the share sheet
+   (and so the Google app) where it does not — and the guest brings the
+   name back and logs it here with "What was it?". */
+const LENS = "https://lens.google.com/v3/upload?ep=ccm&s=&st=";
 function b64(p){
   return new Promise((ok, no) => {
     if(!p.blob){ ok(p.thumb.split(",")[1]); return; }
     const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = no; r.readAsDataURL(p.blob);
   });
 }
-async function identify(p){
-  const st = SITES[p.site];
-  return ai("identify", {image:await b64(p), ctx:{
-    site: st ? st.n : (p.act || "aboard ship"), island: st ? st.isl : "",
-    when: whenText(p), act: p.act,
-    likely: st ? (st.see || []).filter(id => SPX[id]).map(id => id + " (" + SPX[id].n + ")") : [],
-    hint: p.hint || ""}});
+function photoFile(p){
+  return new Promise(ok => {
+    if(p.blob){ ok(new File([p.blob], "shorebook-" + p.id + ".jpg", {type:"image/jpeg"})); return; }
+    fetch(p.thumb).then(r => r.blob()).then(b => ok(new File([b], "shorebook-" + p.id + ".jpg", {type:"image/jpeg"}))).catch(() => ok(null));
+  });
 }
-let pumping = false, pumpT = 0;
-async function pump(){
-  if(pumping || !store.get(K+"code") || navigator.onLine === false) return;
-  pumping = true; clearTimeout(pumpT);
-  try{
-    for(;;){
-      const p = PH.filter(x => x.status === "queued" && x.blob).sort((a,b) => a.added - b.added)[0];
-      if(!p) break;
-      p.status = "working"; paintCam();
-      try{
-        p.result = await identify(p); p.status = "done"; p.err = "";
-        const top = p.result.candidates && p.result.candidates[0];
-        if(p.result.verdict === "confident" && top && SPX[top.id] && !p.species) p.suggest = top.id;
-      }catch(e){
-        if(e.kind === "net" || e.kind === "retry" || e.kind === "nocode"){
-          p.status = "queued"; p.err = errText(e); await savePhoto(p);
-          pumpT = setTimeout(pump, 90000); break;
-        }
-        p.status = "error"; p.err = errText(e);
-      }
-      await savePhoto(p); paintCam();
+function canShareFile(){
+  try{ return !!(navigator.canShare && navigator.canShare({files:[new File([""], "x.jpg", {type:"image/jpeg"})]})); }catch(e){ return false; }
+}
+async function lensPhoto(p){
+  if(navigator.onLine === false){ toast("Google Lens needs signal. The photo is kept — try again with the ship's Wi-Fi."); return; }
+  const f = await photoFile(p);
+  if(!f){ toast("Could not read this photo."); return; }
+  let dt = null;
+  try{ dt = new DataTransfer(); dt.items.add(f); }catch(e){ dt = null; }
+  if(dt && dt.files && dt.files.length){
+    const form = document.createElement("form");
+    form.action = LENS + Date.now(); form.method = "POST"; form.enctype = "multipart/form-data";
+    form.target = "_blank"; form.style.display = "none";
+    const inp = document.createElement("input"); inp.type = "file"; inp.name = "encoded_image";
+    try{ inp.files = dt.files; }catch(e){}
+    if(inp.files && inp.files.length){
+      form.appendChild(inp); document.body.appendChild(form);
+      form.submit(); form.remove();
+      p.lens = Date.now(); savePhoto(p);
+      toast("Opened in Google Lens. Bring the name back and log it under “What was it?”.");
+      return;
     }
-  } finally { pumping = false; paintCam(); renderNet(); }
+  }
+  sharePhoto(p, f);
+}
+async function sharePhoto(p, f){
+  f = f || await photoFile(p);
+  if(f && navigator.canShare && navigator.canShare({files:[f]})){
+    try{ await navigator.share({files:[f]}); p.lens = Date.now(); savePhoto(p); }catch(e){}
+    return;
+  }
+  window.open("https://lens.google.com/", "_blank", "noopener");
+  toast("This browser cannot hand the photo over. Save it and upload it in Google Lens.");
 }
 function confirmPhoto(p, id){
   if(p.species && p.species !== id) dropSighting(p.species, p.id);
@@ -2485,16 +2495,43 @@ function confirmPhoto(p, id){
   toast(SPX[id].n + " logged" + (SITES[p.site] ? " at " + SITES[p.site].n : "") + ".");
 }
 
+/* "What was it?" — match the name Lens gave against the book, landing first */
+const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+function nameMatches(p, q){
+  q = norm(q).trim(); if(q.length < 2) return [];
+  const st = SITES[p.site], here = {};
+  if(st) (st.see || []).forEach(id => here[id] = 1);
+  const words = q.split(/[^a-z0-9]+/).filter(w => w.length > 1 && ["galapagos","the","of","and","common"].indexOf(w) < 0);
+  return SPECIES.map(s => {
+    const n = norm(s.n), sci = norm(s.sci);
+    let sc = 0;
+    if(n === q || sci === q) sc = 100;
+    else if(q.indexOf(n) > -1 || (sci && q.indexOf(sci) > -1)) sc = 80;   /* "marine iguana (Amblyrhynchus cristatus)" */
+    else if(n.indexOf(q) > -1 || sci.indexOf(q) > -1) sc = 60;
+    else if(words.length){
+      const hit = words.filter(w => n.indexOf(w) > -1 || sci.indexOf(w) > -1).length;
+      if(hit === words.length) sc = 40; else if(hit >= 2 && hit * 2 >= words.length) sc = 20;
+    }
+    return {s, sc: sc ? sc + (here[s.id] ? 15 : 0) : 0};
+  }).filter(x => x.sc > 0).sort((a,b) => b.sc - a.sc || a.s.n.localeCompare(b.s.n)).slice(0, 5).map(x => x.s);
+}
+const phq = {};
+function phResults(p){
+  const q = (phq[p.id] || "").trim();
+  if(!q) return '';
+  const list = nameMatches(p, q), exact = findSpecies(q);
+  let h = list.map(s => '<div class="cand">' + refImg(s.id, "cand-img") + '<div class="cn"><button class="more" style="font:inherit;color:inherit;text-transform:none;letter-spacing:0;font-family:var(--display);font-size:21px" data-sp="' + s.id + '">' + esc(s.n) + '</button></div>' +
+    '<p class="x" style="margin:4px 0 0"><i>' + esc(s.sci) + '</i>' + (SITES[p.site] && (SITES[p.site].see || []).indexOf(s.id) > -1 ? ' · recorded at ' + esc(SITES[p.site].n) : '') + '</p>' +
+    (p.species !== s.id ? '<div class="btnrow" style="margin:8px 0 0"><button class="btn ghost" data-confirm="' + p.id + '|' + s.id + '">This is it</button></div>' : '') + '</div>').join("");
+  if(!exact) h += '<div class="btnrow" style="margin:8px 0 0"><button class="btn ghost" data-confirmname="' + p.id + '">Not in the book — log it as “' + esc(q.slice(0, 80)) + '”</button></div>';
+  return h;
+}
+
 let camSel = null;
 function paintCam(){ if(tab === "cam") render(); else renderNet(); }
 function renderCam(){
-  const code = !!store.get(K+"code"), q = PH.filter(p => p.status === "queued").length;
-  let html = '';
-  if(!code) html += '<div class="dock warn"><b>Photo ID is off</b><span>It needs the trip code from Aspen Travel Advisors — Know → Settings. Until then photos are filed and kept, and the field key on the Wildlife tab works with no signal at all.</span></div>';
-  html += '<div class="drop"><button class="btn big" data-pick="1">Add photos</button>' +
-    '<p>Take one now, or choose a whole landing\'s worth from the camera roll. Each photo is filed under the landing it was taken on, by its own timestamp, and identified when there is signal.</p></div>';
-  if(q) html += '<p class="note">' + q + ' waiting' + (navigator.onLine === false ? ' for signal — they go the moment the ship\'s Wi-Fi is back.' : '.') +
-    (code ? ' <button class="more" data-pump="1">Try now</button>' : '') + '</p>';
+  let html = '<div class="drop"><button class="btn big" data-pick="1">Add photos</button>' +
+    '<p>Take one now, or choose a whole landing\'s worth from the camera roll. Each photo is filed under the landing it was taken on, by its own timestamp. Open one and send it to Google Lens to find out what it is.</p></div>';
   const p = PH.find(x => x.id === camSel);
   if(p) html += photoCard(p);
   if(PH.length){
@@ -2505,11 +2542,8 @@ function renderCam(){
       html += '<h3>Day ' + (dayIdx(d.id)+1) + ' · ' + esc(d.n) + '</h3><div class="grid">' + list.sort((a,b) => b.t - a.t).map(x => {
         let s = "", cls = "";
         if(x.species && SPX[x.species]){ s = "✓ " + SPX[x.species].n; cls = "ok"; }
-        else if(x.status === "queued"){ s = "Waiting"; cls = "q"; }
-        else if(x.status === "working") s = "Looking…";
-        else if(x.status === "done") s = (x.result.candidates[0] ? x.result.candidates[0].name + "?" : "Can't tell");
-        else if(x.status === "error") s = "Problem";
         else if(x.status === "kept") s = "From partner";
+        else { s = "Name it"; cls = "q"; }
         return '<button class="ph' + (x.id === camSel ? " sel" : "") + '" data-ph="' + x.id + '"><img src="' + x.thumb + '" alt="">' +
           (s ? '<span class="pst ' + cls + '">' + esc(s) + '</span>' : '') + '</button>';
       }).join("") + '</div>';
@@ -2540,31 +2574,16 @@ function photoCard(p){
     h += '<p class="verdict confident" style="margin-top:10px">In your log</p><div class="cn" style="font-family:var(--display);font-size:24px">' +
       '<button class="more" style="font:inherit;color:inherit;text-transform:none;letter-spacing:0" data-sp="' + p.species + '">' + esc(SPX[p.species].n) + '</button></div>' +
       '<div class="btnrow"><button class="btn ghost" data-unconfirm="' + p.id + '">Not this</button></div>';
+  } else {
+    h += '<p class="verdict possible" style="margin-top:10px">' + (p.lens ? "Sent to Google Lens" : "Not named yet") + '</p>' +
+      '<p class="x">Google Lens opens with this photo in a new tab. It needs signal; the field key works without.</p>';
   }
-  if(p.status === "queued"){
-    h += '<p class="verdict possible" style="margin-top:10px">Waiting to be identified</p><p class="x">' + esc(p.err || (store.get(K+"code") ? "Goes when there is signal." : "Needs the trip code — Know → Settings.")) + '</p>' +
-      '<div class="btnrow"><button class="btn ghost" data-keyit="' + p.id + '">Key it out now</button></div>';
-  } else if(p.status === "working"){
-    h += '<p class="verdict possible" style="margin-top:10px">Looking closely…</p><p class="x">Comparing the marks against what lives at ' + esc(SITES[p.site] ? SITES[p.site].n : "this site") + '. Up to a minute.</p>';
-  } else if(p.status === "error"){
-    h += '<p class="verdict cannot_tell" style="margin-top:10px">Not identified</p><p class="x">' + esc(p.err) + '</p><div class="btnrow"><button class="btn ghost" data-retry="' + p.id + '">Try again</button></div>';
-  } else if(p.status === "done" && p.result){
-    const r = p.result, V = {confident:"Confident", possible:"Possible — see below", cannot_tell:"Can't tell from this photo", no_wildlife:"No wildlife found"};
-    h += '<p class="verdict ' + r.verdict + '" style="margin-top:10px">' + V[r.verdict] + '</p><p>' + esc(r.subject) + '</p>';
-    const vis = (r.seen || []).join("; ") + (r.behaviour && r.behaviour.seen ? (r.seen && r.seen.length ? ". " : "") + r.behaviour.seen : "");
-    if(vis || (r.behaviour && r.behaviour.meaning))
-      h += '<div class="split"><div><b>Visible</b>' + esc(vis) + '</div><div class="inf"><b>What it may mean</b>' + esc((r.behaviour && r.behaviour.meaning) || "—") + '</div></div>';
-    (r.candidates || []).forEach((c, n) => {
-      const known = SPX[c.id];
-      h += '<div class="cand">' + (known ? refImg(c.id, "cand-img") : '') + '<div class="cn">' + (known ? '<button class="more" style="font:inherit;color:inherit;text-transform:none;letter-spacing:0;font-family:var(--display);font-size:21px" data-sp="' + c.id + '">' + esc(known.n) + '</button>' : esc(c.name)) +
-        '<span class="conf">' + esc(c.confidence) + '</span></div>' +
-        '<p class="x" style="margin:4px 0 0">' + esc(c.why) + (c.against ? ' <i>Against: ' + esc(c.against) + '</i>' : '') + '</p>' +
-        (known && p.species !== c.id ? '<div class="btnrow" style="margin:8px 0 0"><button class="btn' + (p.suggest === c.id ? "" : " ghost") + '" data-confirm="' + p.id + '|' + c.id + '">This is it</button></div>' : '') +
-        (!known && c.name ? '<div class="btnrow" style="margin:8px 0 0"><button class="btn ghost" data-confirmx="' + p.id + '|' + n + '">Not in the book — log it as this</button></div>' : '') + '</div>';
-    });
-    if(r.tip) h += '<p class="x" style="margin-top:8px">To settle it: ' + esc(r.tip) + '</p>';
-    h += '<div class="btnrow"><button class="btn ghost" data-keyit="' + p.id + '">None of these — key it out</button><button class="btn ghost" data-retry="' + p.id + '">Ask again</button></div>';
-  }
+  h += '<div class="btnrow"><button class="btn' + (p.species ? " ghost" : "") + '" data-lens="' + p.id + '">Identify with Google Lens</button>' +
+    (canShareFile() ? '<button class="btn ghost" data-share="' + p.id + '">Share to the Google app</button>' : '') +
+    '<button class="btn ghost" data-keyit="' + p.id + '">Key it out</button></div>';
+  h += '<div class="set" style="margin-top:12px"><label for="phq">What was it? Type the name Lens gave</label>' +
+    '<input class="field" id="phq" data-phq="' + p.id + '" placeholder="e.g. Blue-footed booby, or Sula nebouxii" value="' + esc(phq[p.id] || "") + '" autocomplete="off"></div>' +
+    '<div id="phres">' + phResults(p) + '</div>';
   h += askBox("ph:" + p.id, "Why is it doing that?");
   h += '<div class="btnrow" style="margin-top:14px"><button class="btn ghost" data-delph="' + p.id + '">Delete photo</button></div>';
   return h + '</div></div>';
@@ -2776,7 +2795,7 @@ function renderKnow(){
       TRIP.other.rows.map(r => '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>').join("") + '</table>' +
       '<p class="note">Wildlife → All Galápagos shows every species in the book, with where the ones off this route live.</p>';
   html += '<h3>Settings</h3>' +
-    '<div class="set"><label for="code">Trip code (switches on photo ID and questions)</label><div style="display:flex;gap:8px"><input class="field" id="code" type="password" autocomplete="off" placeholder="From Aspen Travel Advisors" value="' + esc(store.get(K+"code") || "") + '"><button class="btn" data-savecode="1">Save</button></div></div>' +
+    '<div class="set"><label for="code">Trip code (switches on questions, briefings and the journal)</label><div style="display:flex;gap:8px"><input class="field" id="code" type="password" autocomplete="off" placeholder="From Aspen Travel Advisors" value="' + esc(store.get(K+"code") || "") + '"><button class="btn" data-savecode="1">Save</button></div></div>' +
     '<div class="set"><label for="clock">The ship keeps</label><select id="clock"><option value="galapagos"' + (shipClock() === "galapagos" ? " selected" : "") + '>Galápagos time (UTC−6)</option><option value="mainland"' + (shipClock() === "mainland" ? " selected" : "") + '>Mainland Ecuador time (UTC−5)</option></select></div>' +
     '<div class="set"><label for="camoff">My camera\'s clock is</label><select id="camoff">' + [-8,-7,-6,-5,-4,-3,-2,-1,0,1,2,3].map(h => '<option value="' + h + '"' + (+(store.get(K+"camoff") || 0) === h ? " selected" : "") + '>' + (h === 0 ? "Right — on ship time" : Math.abs(h) + " hour" + (Math.abs(h) > 1 ? "s" : "") + (h > 0 ? " ahead" : " behind")) + '</option>').join("") + '</select></div>' +
     '<p class="note">Phone photos carry their own time zone and need nothing. A separate camera left on home time is the usual reason a photo lands on the wrong island — fix it here and re-file with the picker on each photo.</p>' +
@@ -2788,7 +2807,7 @@ function renderKnow(){
     (nref ? '<details class="credits"><summary>Photo credits</summary><ul>' + SPECIES.filter(x => REF.meta[x.id] && REF.url[x.id]).map(x => {
       const m = REF.meta[x.id];
       return '<li>' + esc(x.n) + ': ' + esc(m.artist || "Unknown") + ' · <a href="' + esc(m.src) + '" target="_blank" rel="noopener">' + esc(m.lic) + '</a></li>'; }).join("") + '</ul></details>' : '');
-  html += '<h3>What leaves this phone</h3><p class="note">Nothing, unless you ask — apart from fetching the species photos from Wikipedia once. Asking for an identification, a question, a briefing or a journal entry sends that photo (made smaller) or text, with the name of the landing, to a server run for Aspen Travel Advisors, which passes it to Anthropic\'s Claude and returns the answer. No location, no names, no account. Photos, notes and your log stay on this phone.</p>';
+  html += '<h3>What leaves this phone</h3><p class="note">Nothing, unless you ask — apart from fetching the species photos from Wikipedia once. Tapping Identify with Google Lens sends that photo (made smaller) to Google, under Google\'s own terms. Asking a question, reading a briefing or writing a journal entry sends that text (and the photo, if you ask about one), with the name of the landing, to a server run for Aspen Travel Advisors, which passes it to Anthropic\'s Claude and returns the answer. No location, no names, no account. Photos, notes and your log stay on this phone.</p>';
   html += '<div class="btnrow"><button class="btn ghost" data-storage="1">How much is stored</button><button class="btn ghost" data-wipe="1">Clear everything</button></div><p class="note" id="storageNote"></p>';
   $("#panel").innerHTML = html;
 }
@@ -3024,7 +3043,7 @@ function render(){
 function setTab(t){ tab = t; store.set(K+"tab", t); render(); window.scrollTo({top:Math.min(window.scrollY, $(".tabs").offsetTop), behavior:"instant"}); }
 
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-tab],[data-day],[data-sp],[data-seen],[data-close],[data-wscope],[data-wg],[data-wc],[data-wz],[data-ww],[data-wclear],[data-wsite],[data-pick],[data-ph],[data-confirm],[data-confirmx],[data-addx],[data-delcustom],[data-unconfirm],[data-retry],[data-keyit],[data-delph],[data-pump],[data-ask],[data-readbrief],[data-applybrief],[data-dropbrief],[data-unplan],[data-write],[data-print],[data-jfile],[data-export],[data-import],[data-savecode],[data-storage],[data-wipe],[data-zoom],[data-fit],[data-geo],[data-refs]");
+  const el = e.target.closest("[data-tab],[data-day],[data-sp],[data-seen],[data-close],[data-wscope],[data-wg],[data-wc],[data-wz],[data-ww],[data-wclear],[data-wsite],[data-pick],[data-ph],[data-confirm],[data-confirmname],[data-lens],[data-share],[data-addx],[data-delcustom],[data-unconfirm],[data-keyit],[data-delph],[data-ask],[data-readbrief],[data-applybrief],[data-dropbrief],[data-unplan],[data-write],[data-print],[data-jfile],[data-export],[data-import],[data-savecode],[data-storage],[data-wipe],[data-zoom],[data-fit],[data-geo],[data-refs]");
   if(!el) return;
   const D = el.dataset;
   if(D.seen != null){ e.stopPropagation(); toggleSeen(D.seen); if($("#sheet")) openSpecies(D.seen); render(); return; }
@@ -3042,19 +3061,19 @@ document.addEventListener("click", e => {
   if(D.wsite != null){ wk.site = D.wsite; wk.q = ""; setTab("wild"); return; }
   if(D.pick){ $("#pick").click(); return; }
   if(D.ph){ camSel = camSel === D.ph ? null : D.ph; render(); if(camSel){ const r = $(".result"); if(r) r.scrollIntoView({block:"start", behavior:"smooth"}); } return; }
-  if(D.confirm){ const [pid, sid] = D.confirm.split("|"), p = PH.find(x => x.id === pid); if(p){ confirmPhoto(p, sid); render(); } return; }
-  if(D.confirmx){
-    const [pid, n] = D.confirmx.split("|"), p = PH.find(x => x.id === pid), c = p && p.result && (p.result.candidates || [])[+n];
-    if(c){ const id = addCustom(c.name, c.group, "", "a photo"); if(id){ confirmPhoto(p, id); render(); } }
+  if(D.confirm){ const [pid, sid] = D.confirm.split("|"), p = PH.find(x => x.id === pid); if(p){ confirmPhoto(p, sid); phq[p.id] = ""; render(); } return; }
+  if(D.confirmname){
+    const p = PH.find(x => x.id === D.confirmname), q = p && (phq[p.id] || "").trim();
+    if(q){ const id = addCustom(q, "other", "", "a photo (Google Lens)"); if(id){ confirmPhoto(p, id); phq[p.id] = ""; render(); } }
     return;
   }
+  if(D.lens){ const p = PH.find(x => x.id === D.lens); if(p) lensPhoto(p).then(() => { if(tab === "cam") render(); }); return; }
+  if(D.share){ const p = PH.find(x => x.id === D.share); if(p) sharePhoto(p).then(() => { if(tab === "cam") render(); }); return; }
   if(D.addx){ logCustom(); return; }
   if(D.delcustom){ if(confirm("Remove " + SPX[D.delcustom].n + " from the book and your log? Its photos stay in the Camera tab.")){ dropCustom(D.delcustom); closeSheet(); render(); } return; }
   if(D.unconfirm){ const p = PH.find(x => x.id === D.unconfirm); if(p && p.species){ dropSighting(p.species, p.id); p.species = null; savePhoto(p); render(); } return; }
-  if(D.retry){ const p = PH.find(x => x.id === D.retry); if(p && p.blob){ p.status = "queued"; p.err = ""; savePhoto(p); render(); pump(); } return; }
   if(D.keyit){ const p = PH.find(x => x.id === D.keyit); wk.site = p && SITES[p.site] && p.site !== "quito" ? p.site : ""; if(p) { curDay = p.day; store.set(K+"day", curDay); } setTab("wild"); return; }
   if(D.delph){ const p = PH.find(x => x.id === D.delph); if(p && confirm("Delete this photo from the book?")){ if(p.species) dropSighting(p.species, p.id); PH = PH.filter(x => x !== p); idb.del(p.id).catch(() => {}); camSel = null; render(); } return; }
-  if(D.pump){ pump(); return; }
   if(D.ask){ const inp = document.querySelector('[data-askin="' + D.ask + '"]'); ask(D.ask, inp && inp.value.trim()); return; }
   if(D.readbrief){ readBrief(D.readbrief); return; }
   if(D.applybrief){ const r = getJ(K+"briefres."+D.applybrief, null); if(r){ applyBrief(dayOf(D.applybrief), r); toast("Tomorrow is updated."); render(); } return; }
@@ -3065,7 +3084,7 @@ document.addEventListener("click", e => {
   if(D.jfile){ downloadJournal(); return; }
   if(D.export){ exportLog(); return; }
   if(D.import){ $("#pickBackup").click(); return; }
-  if(D.savecode){ const v = $("#code").value.trim(); v ? store.set(K+"code", v) : store.del(K+"code"); toast(v ? "Saved. Photo ID is on when there is signal." : "Trip code removed."); renderNet(); pump(); return; }
+  if(D.savecode){ const v = $("#code").value.trim(); v ? store.set(K+"code", v) : store.del(K+"code"); toast(v ? "Saved. Questions, briefings and the journal work when there is signal." : "Trip code removed."); renderNet(); return; }
   if(D.storage){ showStorage(); return; }
   if(D.wipe){ wipe(); return; }
   if(D.zoom){ zoomAt(+D.zoom, chart.W/2, chart.H/2); return; }
@@ -3080,7 +3099,7 @@ document.addEventListener("change", e => {
   if(t.id === "pickBackup"){ if(t.files[0]) importLog(t.files[0]).finally(() => { t.value = ""; }); return; }
   if(t.dataset && t.dataset.phsite){
     const p = PH.find(x => x.id === t.dataset.phsite), [dd, ss] = t.value.split("|");
-    if(p){ p.day = dd; p.site = ss || null; if(ss) p.act = SITES[ss].n; savePhoto(p); toast("Re-filed. Ask again to identify with the new place in mind."); render(); }
+    if(p){ p.day = dd; p.site = ss || null; if(ss) p.act = SITES[ss].n; savePhoto(p); toast("Re-filed."); render(); }
     return;
   }
   if(t.id === "clock"){ store.set(K+"clock", t.value); render(); return; }
@@ -3092,6 +3111,7 @@ document.addEventListener("input", e => {
   if(t.id === "wq"){ wk.q = t.value; const pos = t.selectionStart; renderWild(); const n = $("#wq"); n.focus(); try{ n.setSelectionRange(pos, pos); }catch(x){} return; }
   if(t.dataset && t.dataset.notes){ store.set(K+"notes."+t.dataset.notes, t.value); return; }
   if(t.dataset && t.dataset.brief){ store.set(K+"brief."+t.dataset.brief, t.value); return; }
+  if(t.dataset && t.dataset.phq){ const p = PH.find(x => x.id === t.dataset.phq); phq[t.dataset.phq] = t.value; const r = $("#phres"); if(p && r) r.innerHTML = phResults(p); return; }
   if(t.id === "names"){ store.set(K+"names", t.value); return; }
 });
 document.addEventListener("keydown", e => {
@@ -3137,9 +3157,9 @@ async function wipe(){
 /* ============================================================
    START
    ============================================================ */
-window.addEventListener("online", () => { renderNet(); pump(); fetchRefs(false); });
+window.addEventListener("online", () => { renderNet(); fetchRefs(false); });
 window.addEventListener("offline", renderNet);
-document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible"){ renderTide(); renderHead(); pump(); } });
+document.addEventListener("visibilitychange", () => { if(document.visibilityState === "visible"){ renderTide(); renderHead(); } });
 window.addEventListener("resize", () => { if(tab === "chart"){ const h = $("#chartHost"); if(h){ chart.W = h.clientWidth; chart.H = h.clientHeight; drawChart(); } } });
 setInterval(() => { renderTide(); renderHead(); }, 20000);
 
@@ -3154,9 +3174,8 @@ setInterval(() => { renderTide(); renderHead(); }, 20000);
   if(nd.state === "on" && store.get(K+"opened") !== nd.d.date){ curDay = nd.d.id; store.set(K+"opened", nd.d.date); }
   render();
   try{ PH = (await idb.all()) || []; }catch(e){ PH = []; }
-  PH.forEach(p => { if(p.status === "working") p.status = "queued"; });
   await loadRefs();
-  render(); pump(); fetchRefs(false);
+  render(); fetchRefs(false);
   if(store.get(K+"geo") === "1") startGeo();
 })();
 

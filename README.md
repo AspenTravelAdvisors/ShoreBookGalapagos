@@ -16,19 +16,19 @@ on, recognises what you photographed, keeps a log of what you have seen, and wri
 | **Before breakfast** — a briefing assembled from the book: what you still have not seen that today can show you, flagged *only here* or *last chance* | ✓ | |
 | **Tonight's briefing** — type or dictate the expedition leader's talk; the book works out what changed for tomorrow and rewrites the day | text is kept | ✓ to read it |
 | **Wildlife** — 166 species: the 108 this route can show (including the Bolívar Channel whales and the November migrant shorebirds) and the rest of the archipelago, marked *Not expected on this route* with where they do live. A field key: group, colours, size, where. Ranked by what lives where you are standing | ✓ | |
-| **Off the list** — log anything the book does not have, by name or from a photo ID; it goes in the log, the journal and the two-phone merge | ✓ | |
+| **Off the list** — log anything the book does not have, by name or by the name Google Lens gave a photo; it goes in the log, the journal and the two-phone merge | ✓ | |
 | **Species photos** — one openly licensed photo per species from Wikimedia Commons, credited on each species page | ✓ once saved | first open only |
-| **Camera** — photos are filed under the landing they were taken on, by their own EXIF timestamp (phone or separate camera), and identified when there is signal | filing and queue | ✓ to identify |
+| **Camera** — photos are filed under the landing they were taken on, by their own EXIF timestamp (phone or separate camera). *Identify with Google Lens* hands a photo to Lens; type the name it gives under *What was it?* and the book matches it to its own entry, landing first | ✓ filing and naming | ✓ Google Lens |
 | **Log** — the checklist: what you have, what is left, and the next and last chance to see each one | ✓ | |
 | **Chart** — every visitor site, the route, the equator, and where you are by GPS | ✓ drawn | tiles |
 | **Journal** — notes per day, what the naturalists said, confirmed photos, an AI write-up per day, a PDF at the end | ✓ | ✓ write-up |
 | **Two phones** — send your log by AirDrop, the other phone merges it | ✓ | |
 
-Identification is careful by design. It gives up to three candidates with a confidence for each.
-It keeps what is visible apart from what that might mean (*"holding its wings out"* against
-*"probably drying them after a dive"*). It says what photo would settle the question. If the
-photo is a dark finch on a rock, the answer is "a ground finch", and the book explains why that
-is the honest answer.
+Identification is Google Lens's job. The book has no public Lens API to call, so it hands the
+photo over: a form upload to Lens in a new tab where the browser allows it, otherwise the share
+sheet (on iPhone, the Google app's *Search with Google Lens*). The name comes back by hand — type
+it, scientific or common, and the book offers its matching entries ranked by what lives at that
+landing, or logs it off the list. The field key on the Wildlife tab still works with no signal.
 
 ## How it works
 
@@ -44,7 +44,7 @@ have is kept on the phone under `sbg.custom` and behaves like a book species.
 Photos live in IndexedDB on the phone. Everything else lives in localStorage under `sbg.` keys.
 
 `api/claude.js` is the only server code. It is a Vercel function that holds the API key and runs
-four fixed jobs (`identify`, `ask`, `briefing`, `journal`) with prompts written on the server, so
+three fixed jobs (`ask`, `briefing`, `journal`) with prompts written on the server, so
 nobody who finds the URL can use it as a general Claude endpoint. It uses Claude Opus 5.5 with
 structured JSON output and server-side refusal fallback. The species catalogue goes in a cached
 system block, so repeat calls are cheap.
@@ -73,12 +73,11 @@ deletes its own `shore-book-galapagos-*` caches. **Bump `CACHE` in `sw.js` whene
 4. **Before flying to the islands**, on hotel Wi-Fi in Quito, check Know → Species photos says
    all of them (or close), and open the Chart and look at each island once so its tiles are kept.
 
-Without the two variables the book still works. It files photos and queues them, and the
-field key, log and journal all run. Photo ID and questions explain that they are not switched on.
+Without the two variables the book still works. It files photos, sends them to Google Lens, and
+the field key, log and journal all run. Questions, briefings and write-ups explain that they are
+not switched on.
 
-Rough cost: one identification is a ~1568 px photo plus the cached catalogue at medium effort,
-about three to five US cents on Opus 5.5. A keen photographer might identify 150–300 photos on
-the trip.
+Photo identification costs nothing on the server: it goes to Google Lens from the phone.
 
 ## Local development
 
@@ -106,8 +105,9 @@ The content was written without web access and has not been checked against live
 
 ## Privacy
 
-Nothing leaves the phone unless someone asks for it. Asking for an identification, a question,
-a briefing reading or a journal entry sends that photo (made smaller) or text, with the name of
+Nothing leaves the phone unless someone asks for it. *Identify with Google Lens* sends that photo
+(made smaller) to Google, under Google's terms. Asking a question, a briefing reading or a journal
+entry sends that text (and the photo, if the question is about one), with the name of
 the visitor site, to the Vercel function, which passes it to Anthropic. No location, names or
 booking details are sent. None are stored in this repo either. The journal asks for names on the
 phone.
