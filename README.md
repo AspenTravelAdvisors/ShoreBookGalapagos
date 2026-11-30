@@ -25,8 +25,9 @@ on, recognises what you photographed, keeps a log of what you have seen, and wri
 | **Two phones** — send your log by AirDrop, the other phone merges it | ✓ | |
 
 Identification is Google Lens's job. The book has no public Lens API to call, so it hands the
-photo over: a form upload to Lens in a new tab where the browser allows it, otherwise the share
-sheet (on iPhone, the Google app's *Search with Google Lens*). The name comes back by hand — type
+photo over. On a phone that is the share sheet: on iPhone choose the Google app, on Android
+*Search image*. Google refuses Lens uploads posted from other sites on phones. On a computer it
+is a form upload to Lens in a new tab. The name comes back by hand — type
 it, scientific or common, and the book offers its matching entries ranked by what lives at that
 landing, or logs it off the list. The field key on the Wildlife tab still works with no signal.
 

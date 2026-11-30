@@ -2448,41 +2448,48 @@ function b64(p){
     const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = no; r.readAsDataURL(p.blob);
   });
 }
+/* built synchronously, so the share sheet still counts as the guest's own tap */
 function photoFile(p){
-  return new Promise(ok => {
-    if(p.blob){ ok(new File([p.blob], "shorebook-" + p.id + ".jpg", {type:"image/jpeg"})); return; }
-    fetch(p.thumb).then(r => r.blob()).then(b => ok(new File([b], "shorebook-" + p.id + ".jpg", {type:"image/jpeg"}))).catch(() => ok(null));
-  });
+  try{
+    let b = p.blob;
+    if(!b){
+      const raw = atob(p.thumb.split(",")[1]), u = new Uint8Array(raw.length);
+      for(let i = 0; i < raw.length; i++) u[i] = raw.charCodeAt(i);
+      b = new Blob([u], {type:"image/jpeg"});
+    }
+    return new File([b], "shorebook-" + p.id + ".jpg", {type:"image/jpeg"});
+  }catch(e){ return null; }
 }
 function canShareFile(){
   try{ return !!(navigator.canShare && navigator.canShare({files:[new File([""], "x.jpg", {type:"image/jpeg"})]})); }catch(e){ return false; }
 }
+/* Phones: the share sheet — the Google app (iPhone) or "Search image"
+   (Android) opens Lens with the photo. Google refuses uploads posted from
+   other sites on phones. Computers: the Lens upload form in a new tab. */
 async function lensPhoto(p){
   if(navigator.onLine === false){ toast("Google Lens needs signal. The photo is kept — try again with the ship's Wi-Fi."); return; }
-  const f = await photoFile(p);
+  const f = photoFile(p);
   if(!f){ toast("Could not read this photo."); return; }
+  if(navigator.canShare && navigator.canShare({files:[f]})){
+    try{
+      await navigator.share({files:[f]});
+      p.lens = Date.now(); savePhoto(p);
+      toast("Bring the name Lens gives back here, under “What was it?”.");
+    }catch(e){}
+    return;
+  }
   let dt = null;
   try{ dt = new DataTransfer(); dt.items.add(f); }catch(e){ dt = null; }
-  if(dt && dt.files && dt.files.length){
+  const inp = document.createElement("input"); inp.type = "file"; inp.name = "encoded_image";
+  try{ if(dt) inp.files = dt.files; }catch(e){}
+  if(inp.files && inp.files.length){
     const form = document.createElement("form");
     form.action = LENS + Date.now(); form.method = "POST"; form.enctype = "multipart/form-data";
     form.target = "_blank"; form.style.display = "none";
-    const inp = document.createElement("input"); inp.type = "file"; inp.name = "encoded_image";
-    try{ inp.files = dt.files; }catch(e){}
-    if(inp.files && inp.files.length){
-      form.appendChild(inp); document.body.appendChild(form);
-      form.submit(); form.remove();
-      p.lens = Date.now(); savePhoto(p);
-      toast("Opened in Google Lens. Bring the name back and log it under “What was it?”.");
-      return;
-    }
-  }
-  sharePhoto(p, f);
-}
-async function sharePhoto(p, f){
-  f = f || await photoFile(p);
-  if(f && navigator.canShare && navigator.canShare({files:[f]})){
-    try{ await navigator.share({files:[f]}); p.lens = Date.now(); savePhoto(p); }catch(e){}
+    form.appendChild(inp); document.body.appendChild(form);
+    form.submit(); form.remove();
+    p.lens = Date.now(); savePhoto(p);
+    toast("Opened in Google Lens. Bring the name back and log it under “What was it?”.");
     return;
   }
   window.open("https://lens.google.com/", "_blank", "noopener");
@@ -2576,10 +2583,11 @@ function photoCard(p){
       '<div class="btnrow"><button class="btn ghost" data-unconfirm="' + p.id + '">Not this</button></div>';
   } else {
     h += '<p class="verdict possible" style="margin-top:10px">' + (p.lens ? "Sent to Google Lens" : "Not named yet") + '</p>' +
-      '<p class="x">Google Lens opens with this photo in a new tab. It needs signal; the field key works without.</p>';
+      '<p class="x">' + (canShareFile()
+        ? 'Opens the share sheet: choose <b>Google</b> (the Google app) and Lens searches this photo. No Google app? Choose Save Image, then search it from the camera icon on google.com.'
+        : 'Google Lens opens with this photo in a new tab.') + ' It needs signal; the field key works without.</p>';
   }
   h += '<div class="btnrow"><button class="btn' + (p.species ? " ghost" : "") + '" data-lens="' + p.id + '">Identify with Google Lens</button>' +
-    (canShareFile() ? '<button class="btn ghost" data-share="' + p.id + '">Share to the Google app</button>' : '') +
     '<button class="btn ghost" data-keyit="' + p.id + '">Key it out</button></div>';
   h += '<div class="set" style="margin-top:12px"><label for="phq">What was it? Type the name Lens gave</label>' +
     '<input class="field" id="phq" data-phq="' + p.id + '" placeholder="e.g. Blue-footed booby, or Sula nebouxii" value="' + esc(phq[p.id] || "") + '" autocomplete="off"></div>' +
@@ -3043,7 +3051,7 @@ function render(){
 function setTab(t){ tab = t; store.set(K+"tab", t); render(); window.scrollTo({top:Math.min(window.scrollY, $(".tabs").offsetTop), behavior:"instant"}); }
 
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-tab],[data-day],[data-sp],[data-seen],[data-close],[data-wscope],[data-wg],[data-wc],[data-wz],[data-ww],[data-wclear],[data-wsite],[data-pick],[data-ph],[data-confirm],[data-confirmname],[data-lens],[data-share],[data-addx],[data-delcustom],[data-unconfirm],[data-keyit],[data-delph],[data-ask],[data-readbrief],[data-applybrief],[data-dropbrief],[data-unplan],[data-write],[data-print],[data-jfile],[data-export],[data-import],[data-savecode],[data-storage],[data-wipe],[data-zoom],[data-fit],[data-geo],[data-refs]");
+  const el = e.target.closest("[data-tab],[data-day],[data-sp],[data-seen],[data-close],[data-wscope],[data-wg],[data-wc],[data-wz],[data-ww],[data-wclear],[data-wsite],[data-pick],[data-ph],[data-confirm],[data-confirmname],[data-lens],[data-addx],[data-delcustom],[data-unconfirm],[data-keyit],[data-delph],[data-ask],[data-readbrief],[data-applybrief],[data-dropbrief],[data-unplan],[data-write],[data-print],[data-jfile],[data-export],[data-import],[data-savecode],[data-storage],[data-wipe],[data-zoom],[data-fit],[data-geo],[data-refs]");
   if(!el) return;
   const D = el.dataset;
   if(D.seen != null){ e.stopPropagation(); toggleSeen(D.seen); if($("#sheet")) openSpecies(D.seen); render(); return; }
@@ -3068,7 +3076,6 @@ document.addEventListener("click", e => {
     return;
   }
   if(D.lens){ const p = PH.find(x => x.id === D.lens); if(p) lensPhoto(p).then(() => { if(tab === "cam") render(); }); return; }
-  if(D.share){ const p = PH.find(x => x.id === D.share); if(p) sharePhoto(p).then(() => { if(tab === "cam") render(); }); return; }
   if(D.addx){ logCustom(); return; }
   if(D.delcustom){ if(confirm("Remove " + SPX[D.delcustom].n + " from the book and your log? Its photos stay in the Camera tab.")){ dropCustom(D.delcustom); closeSheet(); render(); } return; }
   if(D.unconfirm){ const p = PH.find(x => x.id === D.unconfirm); if(p && p.species){ dropSighting(p.species, p.id); p.species = null; savePhoto(p); render(); } return; }
